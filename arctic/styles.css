@@ -959,19 +959,28 @@ main {
   background: rgba(9, 10, 11, .22);
 }
 
+.q-clean-layout {
+  container-type: inline-size;
+  width: 100%;
+  box-sizing: border-box;
+}
+
 .quiz-rack {
-  --tile-w: 52px;
-  --tile-h: 56px;
-  --tile-gap: 9px;
-  --tile-font: 24px;
-  --tile-score-font: 9px;
-  --tile-radius: 9px;
-  --tile-shadow-y: 4px;
+  --n: 7;
+  --tile-gap: clamp(1.5px, calc(0.8cqi), 8px);
+  --avail-w: calc(100cqi - 10px - (var(--n) - 1) * var(--tile-gap));
+  --tile-fit-w: calc(var(--avail-w) / var(--n));
+  --tile-w: clamp(14px, var(--tile-fit-w), 52px);
+  --tile-h: calc(var(--tile-w) * 1.077);
+  --tile-font: clamp(9px, calc(var(--tile-w) * 0.48), 24px);
+  --tile-score-font: clamp(5px, calc(var(--tile-w) * 0.18), 9px);
+  --tile-radius: clamp(3px, calc(var(--tile-w) * 0.17), 9px);
+  --tile-shadow-y: clamp(1.5px, calc(var(--tile-w) * 0.08), 4px);
   display: flex;
-  min-height: 70px;
+  min-height: calc(var(--tile-h) + 14px);
   align-items: center;
   justify-content: center;
-  gap: var(--tile-gap, 9px);
+  gap: var(--tile-gap);
   margin: 14px 0 5px;
   padding: 8px 4px 10px;
   flex-wrap: nowrap !important;
@@ -992,7 +1001,7 @@ main {
   flex: 0 0 var(--tile-w, 52px);
   max-width: var(--tile-w, 52px);
   place-items: center;
-  padding: 0 0 4px;
+  padding: 0 0 calc(var(--tile-w) * 0.05);
   border: 1px solid var(--tile-border);
   border-radius: var(--tile-radius, 9px);
   background: var(--tile);
@@ -1099,13 +1108,23 @@ main {
 
 .quiz-tile-score {
   position: absolute;
-  right: max(2px, calc(var(--tile-w, 52px) * 0.08));
+  right: max(1.5px, calc(var(--tile-w, 52px) * 0.08));
   bottom: max(1px, calc(var(--tile-h, 56px) * 0.04));
   pointer-events: none;
   font-family: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
   font-size: var(--tile-score-font, 9px);
   font-weight: 800;
   line-height: 1;
+}
+
+@container (max-width: 420px) {
+  .quiz-rack[style*="--n: 11"] .quiz-tile-score,
+  .quiz-rack[style*="--n: 12"] .quiz-tile-score,
+  .quiz-rack[style*="--n: 13"] .quiz-tile-score,
+  .quiz-rack[style*="--n: 14"] .quiz-tile-score,
+  .quiz-rack[style*="--n: 15"] .quiz-tile-score {
+    display: none;
+  }
 }
 
 .quiz-rack-hint {

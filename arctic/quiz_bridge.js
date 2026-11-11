@@ -343,7 +343,10 @@ function startRackCycle(words, qKey) {
     rackCycleTimer = setInterval(() => {
       const rack = document.getElementById('quizRack');
       const enginePane = document.getElementById('qEnginePane');
-      if (!rack || !enginePane || enginePane.style.display === 'none') {
+      const q = parseQ();
+      const prog = parseProg();
+      const currentActiveKey = (q && prog) ? `${activeSeed1}:${prog.currentQuestion}:${q.questionText}` : '';
+      if (!rack || !enginePane || enginePane.style.display === 'none' || currentActiveKey !== qKey) {
         stopRackCycleTimer();
         return;
       }
@@ -351,6 +354,7 @@ function startRackCycle(words, qKey) {
       rackCycleIndex = (rackCycleIndex + 1) % rackCycleWords.length;
       const nextWord = rackCycleWords[rackCycleIndex];
       quizRackLetters = [...nextWord];
+      rack.style.setProperty('--n', quizRackLetters.length || 7);
       rack.innerHTML = renderQuizRackTiles();
       rack.classList.add('is-solved');
       triggerRackWaveAnimation();
@@ -373,10 +377,10 @@ function triggerRackWaveAnimation() {
 
 function syncQuizRack(questionText, questionNumber) {
   const nextKey = `${activeSeed1}:${questionNumber}:${questionText}`;
-  if (quizRackQuestionKey !== nextKey) {
+  if (quizRackQuestionKey !== nextKey || !quizRackLetters.length) {
     clearQuizTileDrag();
     quizRackQuestionKey = nextKey;
-    quizRackLetters = [...questionText];
+    quizRackLetters = [...(questionText || '')];
   }
 }
 
@@ -635,6 +639,9 @@ function startQuiz() {
   if (!pool.length) { toast('No words match the selected filters!'); return; }
 
   stopRackCycleTimer();
+  clearQuizTileDrag();
+  quizRackQuestionKey = '';
+  quizRackLetters = [];
   isQuizSaved = false;
   pendingQuitAfterSave = false;
 
@@ -694,6 +701,9 @@ function buildOrderedPool(pool, quizType, order, s1, s2) {
 function loadCurrentQuestion() {
   stopTimer();
   stopRackCycleTimer();
+  clearQuizTileDrag();
+  quizRackQuestionKey = '';
+  quizRackLetters = [];
   const q = parseQ();
   if (!q) { endQuiz(); return; }
 
@@ -744,6 +754,9 @@ function handleCheck() {
 
 function handleNext() {
   stopRackCycleTimer();
+  clearQuizTileDrag();
+  quizRackQuestionKey = '';
+  quizRackLetters = [];
   isQuizSaved = false;
   Module.nextQuestion() ? loadCurrentQuestion() : endQuiz();
 }
@@ -932,11 +945,15 @@ function renderQuizUI(q, prog) {
         }
       } catch (_) {}
     }
+    const qKey = `${activeSeed1}:${prog.currentQuestion}:${q.questionText}`;
     if (solvedWords.length > 0) {
-      const currentWord = (rackCycleWords.length > 0 && rackCycleWords[rackCycleIndex])
+      const isSameCycle = (rackCycleQuestionKey === qKey && rackCycleWords.length > 0);
+      const currentWord = (isSameCycle && rackCycleWords[rackCycleIndex])
         ? rackCycleWords[rackCycleIndex]
         : solvedWords[0];
       quizRackLetters = [...currentWord];
+    } else {
+      syncQuizRack(q.questionText, prog.currentQuestion);
     }
   } else {
     syncQuizRack(q.questionText, prog.currentQuestion);
@@ -965,7 +982,9 @@ function renderQuizUI(q, prog) {
         <div style="height:100%;width:${pct}%;background:var(--accent);transition:width .3s"></div>
       </div>
 
-      <div class="quiz-rack ${isFullySolved ? 'is-solved' : ''}" id="quizRack" aria-label="Rearrangeable letter tiles">
+      <div class="quiz-rack ${isFullySolved ? 'is-solved' : ''}" id="quizRack"
+           style="--n: ${quizRackLetters.length || 7};"
+           aria-label="Rearrangeable letter tiles">
         ${tiles}
       </div>
       <p class="quiz-rack-hint" id="quizRackHint">Drag tiles to rearrange · use Left and Right arrow keys</p>
@@ -1390,10 +1409,10 @@ function buildZzqXmlString() {
   // Progress
   const qIdx      = (prog.currentQuestion ?? 1) - 1;
   const correctW  = q?.userCorrectAnswers   || [];
-  const incorrectW = isChecked ? (cr?.incorrectAnswers || []) : (q?.userIncorrectAnswers || []);
+  const questionIncorrectW = isChecked ? (cr?.incorrectAnswers || []) : (q?.userIncorrectAnswers || []);
   const missedW   = isChecked ? (cr?.answers?.filter(a => a.status === 'missed').map(a => a.word) || []) : [];
   const analyzerXml = quizAnalyzer.toZzqXmlSections();
-  const hasBody     = correctW.length || analyzerXml || incorrectW.length || missedW.length;
+  const hasBody     = correctW.length || analyzerXml || questionIncorrectW.length || missedW.length;
 
   const progressAttr = [
     `question="${qIdx}"`,
@@ -1410,12 +1429,17 @@ function buildZzqXmlString() {
       correctW.forEach(w => lines.push(`   <response word="${w}"/>`));
       lines.push('  </question-correct-responses>');
     }
+    if (questionIncorrectW.length) {
+      lines.push('  <question-incorrect-responses>');
+      questionIncorrectW.forEach(w => lines.push(`   <response word="${w}"/>`));
+      lines.push('  </question-incorrect-responses>');
+    }
     if (analyzerXml) {
       lines.push(analyzerXml);
     } else {
-      if (incorrectW.length) {
+      if (questionIncorrectW.length) {
         lines.push('  <incorrect-responses>');
-        incorrectW.forEach(w => lines.push(`   <response word="${w}" count="1"/>`));
+        questionIncorrectW.forEach(w => lines.push(`   <response word="${w}" count="1"/>`));
         lines.push('  </incorrect-responses>');
       }
       if (missedW.length) {
@@ -2388,6 +2412,9 @@ function loadPlainWordList(content, fileName = 'words') {
   saveSessionIncorrect();
   currentQuizPool  = words;
   stopRackCycleTimer();
+  clearQuizTileDrag();
+  quizRackQuestionKey = '';
+  quizRackLetters = [];
   isQuizSaved = false;
   pendingQuitAfterSave = false;
   Module.generateQuiz(sel('qTypeSelect'), words.join(' '), 3);
@@ -2505,17 +2532,14 @@ function loadXmlZzq(content, source = '.zzq', sessionContextId = '') {
 
     const correctWords   = [...prog.querySelectorAll('question-correct-responses response')]
                            .map(r => r.getAttribute('word')?.toUpperCase()).filter(Boolean);
-    const incorrectWords = [...prog.querySelectorAll('incorrect-responses response')]
+    const questionIncorrectWords = [...prog.querySelectorAll('question-incorrect-responses response')]
                            .map(r => r.getAttribute('word')?.toUpperCase()).filter(Boolean);
 
     Module.restoreProgress(qIdx, correct, 0, 0, cq,
-      correctWords.join(' '), incorrectWords.join(' '), complete);
+      correctWords.join(' '), questionIncorrectWords.join(' '), complete);
 
     correctWords.forEach(w => {
       if (w && !quizHistory.some(h => h.word === w)) quizHistory.push({ word: w, status: 'correct' });
-    });
-    incorrectWords.forEach(w => {
-      if (w && !quizHistory.some(h => h.word === w)) quizHistory.push({ word: w, status: 'missed' });
     });
 
     // Populate quizAnalyzer
@@ -2572,6 +2596,9 @@ function loadXmlZzq(content, source = '.zzq', sessionContextId = '') {
   saveSessionIncorrect();
 
   stopRackCycleTimer();
+  clearQuizTileDrag();
+  quizRackQuestionKey = '';
+  quizRackLetters = [];
   isQuizSaved = true;
   pendingQuitAfterSave = false;
 

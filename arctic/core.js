@@ -637,6 +637,15 @@ function spawnWorkerForProbOnly(words) {
 }
 
 function startWorkerLoader() {
+  if (window.location.protocol === 'file:') {
+    showDictFallback(
+      "เปิดผ่าน file:// เบราว์เซอร์จะบล็อกการโหลดไฟล์ข้ามโดเมน/โลคอลอัตโนมัติ (CORS Security)<br><br>" +
+      "กรุณากดปุ่ม <strong>📂 เลือก CSW24.txt</strong> ด้านล่าง 1 ครั้ง<br>" +
+      "<span style='color:var(--accent); font-size:11px;'>*ระบบจะบันทึกเข้า IndexedDB ทันที คราวหน้าเปิดผ่าน file:// ก็จะใช้งานได้ทันทีโดยไม่ต้องเลือกซ้ำ</span>"
+    );
+    return;
+  }
+
   try {
     dictWorker = createInlineWorker();
   } catch (e) {
@@ -665,7 +674,7 @@ function startWorkerLoader() {
       console.warn('Worker error:', msg.reason);
       showDictFallback(
         window.location.protocol === 'file:'
-          ? 'เปิดผ่าน file:// ไม่สามารถโหลดอัตโนมัติได้'
+          ? 'เปิดผ่าน file:// ไม่สามารถโหลดอัตโนมัติได้ กรุณาเลือกไฟล์ด้านล่าง'
           : 'โหลด CSW24.txt ไม่สำเร็จ: ' + (msg.reason || 'Network error')
       );
     }
@@ -676,13 +685,24 @@ function startWorkerLoader() {
     startMainThreadFallback();
   };
 
-  dictWorker.postMessage({ type: 'load', url: DICTIONARY_URL });
+  const absoluteUrl = new URL(DICTIONARY_URL, window.location.href).href;
+  dictWorker.postMessage({ type: 'load', url: absoluteUrl });
 }
 
 async function startMainThreadFallback() {
+  if (window.location.protocol === 'file:') {
+    showDictFallback(
+      "เปิดผ่าน file:// เบราว์เซอร์จะบล็อกการโหลดไฟล์ข้ามโดเมน/โลคอลอัตโนมัติ (CORS Security)<br><br>" +
+      "กรุณากดปุ่ม <strong>📂 เลือก CSW24.txt</strong> ด้านล่าง 1 ครั้ง<br>" +
+      "<span style='color:var(--accent); font-size:11px;'>*ระบบจะบันทึกเข้า IndexedDB ทันที คราวหน้าเปิดผ่าน file:// ก็จะใช้งานได้ทันทีโดยไม่ต้องเลือกซ้ำ</span>"
+    );
+    return;
+  }
+
   try {
     setLoadingProgress(0, "กำลังเชื่อมต่อเพื่อดาวน์โหลด CSW24.txt…");
-    const resp = await fetch(DICTIONARY_URL);
+    const absoluteUrl = new URL(DICTIONARY_URL, window.location.href).href;
+    const resp = await fetch(absoluteUrl);
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
 
     const headerTotal = parseInt(resp.headers.get('content-length') || '0', 10);

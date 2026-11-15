@@ -1,4 +1,4 @@
-const CACHE_NAME = 'arctic-v7';
+const CACHE_NAME = 'arctic-v8';
 
 // Phase 1 — pre-cached during install (small, fast).
 // Keeps SW install well under mobile timeout so PWA can be installed.

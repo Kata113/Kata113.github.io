@@ -5,10 +5,10 @@ const CACHE_NAME = 'arctic-v8';
 const SHELL_ASSETS = [
   './',
   './index.html',
-  './styles.css?v=20',
-  './core.js?v=16',
+  './styles.css?v=21',
+  './core.js?v=17',
   './search.js?v=8',
-  './quiz_bridge.js?v=16',
+  './quiz_bridge.js?v=17',
   './judge.js?v=7',
   './clock.js?v=3',
   './manifest.json?v=4',
@@ -23,26 +23,6 @@ const SHELL_ASSETS = [
   './arctic_cpp_engine.wasm',
 ];
 
-// Phase 2 — large assets cached in background after activation.
-// Not in install so mobile never times out on a 9.9 MB fetch.
-const HEAVY_ASSETS = [
-  './CSW24.txt',
-];
-
-function cacheHeavyAssets() {
-  caches.open(CACHE_NAME).then(cache =>
-    HEAVY_ASSETS.forEach(url =>
-      cache.match(url).then(hit => {
-        if (!hit) {
-          fetch(url)
-            .then(res => { if (res && res.status === 200) cache.put(url, res); })
-            .catch(() => {}); // silently skip if offline at install time
-        }
-      })
-    )
-  );
-}
-
 self.addEventListener('install', e => {
   e.waitUntil(
     caches.open(CACHE_NAME)
@@ -56,7 +36,6 @@ self.addEventListener('activate', e => {
     caches.keys()
       .then(keys => Promise.all(keys.map(k => k !== CACHE_NAME && caches.delete(k))))
       .then(() => self.clients.claim())
-      .then(() => cacheHeavyAssets())  // fire background download after claiming
   );
 });
 
@@ -64,6 +43,11 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
   const url = new URL(e.request.url);
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return;
+
+  // Let IndexedDB and Web Worker handle CSW24.txt directly without Service Worker Cache duplication
+  if (url.pathname.endsWith('/CSW24.txt')) {
+    return;
+  }
 
   e.respondWith(
     caches.match(e.request).then(cached => {

@@ -1,6 +1,60 @@
 // --- GLOBAL STATES ---
 const DICTIONARY_URL = './CSW24.txt';
-let dict = [], dictSet = new Set(), wordsByL = {}, wordMetadata = new Map();
+let rawDictText = '';
+let dict = [], dictSet = new Set(), wordsByL = {};
+
+function findDefinitionInText(word, text) {
+  if (!text || !word) return '';
+  let low = 0;
+  let high = text.length;
+  const target = word.toUpperCase();
+
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    let lineStart = text.lastIndexOf('\n', mid);
+    lineStart = lineStart === -1 ? 0 : lineStart + 1;
+
+    let spacePos = text.indexOf(' ', lineStart);
+    let lineEnd = text.indexOf('\n', lineStart);
+    if (lineEnd === -1) lineEnd = text.length;
+    if (spacePos === -1 || spacePos > lineEnd) spacePos = lineEnd;
+
+    const currWord = text.slice(lineStart, spacePos).trim().toUpperCase();
+    if (currWord === target) {
+      return spacePos < lineEnd ? text.slice(spacePos + 1, lineEnd).trim() : '';
+    }
+    if (currWord < target) {
+      low = lineEnd + 1;
+    } else {
+      high = lineStart > 0 ? lineStart - 1 : 0;
+    }
+  }
+  return '';
+}
+
+let wordMetadata = {
+  _cache: new Map(),
+  get(w) {
+    if (!w) return '';
+    const upper = String(w).toUpperCase();
+    if (this._cache.has(upper)) return this._cache.get(upper);
+    const def = findDefinitionInText(upper, rawDictText);
+    this._cache.set(upper, def);
+    return def;
+  },
+  set(w, val) {
+    if (w) this._cache.set(String(w).toUpperCase(), val);
+  },
+  has(w) {
+    if (!w) return false;
+    const upper = String(w).toUpperCase();
+    return this._cache.has(upper) || (dictSet && dictSet.has(upper));
+  },
+  clear() {
+    this._cache.clear();
+  }
+};
+
 let lexiconMetadataCache = new Map(), anagramCache = new Map(), wordExtensionCache = new Map();
 let saved = JSON.parse(localStorage.getItem('zyz_sv') || '[]');
 let sFilters = [], qFilters = [], fId = 0;
@@ -64,6 +118,7 @@ function getProbabilityScore(w) {
 
 let probCache = {}, probRankMap = {};
 function initProbabilityCache() {
+  if (probRankMap && Object.keys(probRankMap).length > 0) return;
   probCache = {}; probRankMap = {};
   const wordsByAlphagram = new Map();
   const alphagramsByLength = {};
@@ -219,7 +274,15 @@ function formatWordPos(w) {
   return [...new Set(formatted)].slice(0, 3).join(' ');
 }
 
-// ─── Dictionary loading ───────────────────────────────────────────────
+// ─── Dictionary loading: IndexedDB & Inline Web Worker ───────────────
+const DICT_DB_NAME = 'ArcticDictDB';
+const DICT_DB_VERSION = 1;
+const DICT_STORE_NAME = 'dictionary';
+const DICT_CACHE_KEY = 'csw24';
+const DICT_PROB_KEY = 'csw24_prob';
+
+let dictWorker = null;
+
 function setLoadingProgress(pct, statusText) {
   const percentEl = document.getElementById('loadingPercent');
   const barEl = document.getElementById('loadingBarFill');
@@ -231,38 +294,319 @@ function setLoadingProgress(pct, statusText) {
   if (statusEl && statusText) statusEl.innerText = statusText;
 }
 
-async function processDictText(text) {
-  const nextDict = [];
-  const nextMetadata = new Map();
+const DICT_WORKER_CODE = `
+const DB_NAME = 'ArcticDictDB';
+const DB_VERSION = 1;
+const STORE_NAME = 'dictionary';
 
-  setLoadingProgress(90, 'กำลังแปลงข้อมูลคำศัพท์…');
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line) continue;
+function openWorkerDB() {
+  return new Promise((resolve) => {
+    if (!self.indexedDB) return resolve(null);
+    try {
+      const req = self.indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = (e) => {
+        const db = e.target.result;
+        if (!db.objectStoreNames.contains(STORE_NAME)) {
+          db.createObjectStore(STORE_NAME);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch (e) {
+      resolve(null);
+    }
+  });
+}
 
-    const splitAt = line.search(/\s/);
-    const word = (splitAt === -1 ? line : line.slice(0, splitAt)).trim().toUpperCase();
-    const metadata = splitAt === -1 ? '' : line.slice(splitAt).trim();
-    if (!word) continue;
+function saveToWorkerDB(key, val) {
+  return new Promise((resolve) => {
+    openWorkerDB().then((db) => {
+      if (!db) return resolve(false);
+      try {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).put(val, key);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      } catch (err) {
+        resolve(false);
+      }
+    });
+  });
+}
 
-    nextDict.push(word);
-    if (metadata) nextMetadata.set(word, metadata);
+function parseDictText(text) {
+  const LF = String.fromCharCode(10);
+  const words = [];
+  const wordsByL = {};
+  let start = 0;
+  const len = text.length;
+  while (start < len) {
+    let end = text.indexOf(LF, start);
+    if (end === -1) end = len;
+    let line = text.slice(start, end).trim();
+    if (line.length > 0) {
+      const sp = line.indexOf(' ');
+      const w = (sp === -1 ? line : line.slice(0, sp)).toUpperCase();
+      if (w.length > 0) {
+        words.push(w);
+        const l = w.length;
+        if (!wordsByL[l]) wordsByL[l] = [];
+        wordsByL[l].push(w);
+      }
+    }
+    start = end + 1;
+  }
+  return { words, wordsByL };
+}
+
+const letterBag = {
+  A: 9, B: 2, C: 2, D: 4, E: 12, F: 2, G: 3, H: 2, I: 9, J: 1, K: 1, L: 4,
+  M: 2, N: 6, O: 8, P: 2, Q: 1, R: 6, S: 4, T: 6, U: 4, V: 2, W: 2, X: 1,
+  Y: 2, Z: 1
+};
+const chooseMemo = {};
+function choose(n, k) {
+  if (k < 0 || k > n) return 0;
+  if (k === 0 || k === n) return 1;
+  const key = (n << 8) | k;
+  if (chooseMemo[key]) return chooseMemo[key];
+  let res = 1;
+  for (let i = 1; i <= k; i++) res = (res * (n - i + 1)) / i;
+  chooseMemo[key] = res;
+  return res;
+}
+
+function getProbabilityWaysForBlankCount(entries, index, blanksNeeded) {
+  if (index >= entries.length) return blanksNeeded === 0 ? 1 : 0;
+  const [letter, countNeeded] = entries[index];
+  const available = letterBag[letter] || 0;
+  let ways = 0;
+  for (let blanksUsed = 0; blanksUsed <= blanksNeeded; blanksUsed++) {
+    const lettersNeeded = countNeeded - blanksUsed;
+    if (lettersNeeded < 0 || lettersNeeded > available) continue;
+    const waysHere = choose(available, lettersNeeded);
+    if (!waysHere) continue;
+    const remWays = getProbabilityWaysForBlankCount(entries, index + 1, blanksNeeded - blanksUsed);
+    ways += waysHere * remWays;
+  }
+  return ways;
+}
+
+function getProbabilityScore(alphagram) {
+  const counts = {};
+  for (let i = 0; i < alphagram.length; i++) {
+    const ch = alphagram[i];
+    counts[ch] = (counts[ch] || 0) + 1;
+  }
+  const entries = Object.entries(counts);
+  let total = 0;
+  for (let blanksUsed = 0; blanksUsed <= 2; blanksUsed++) {
+    total += choose(2, blanksUsed) * getProbabilityWaysForBlankCount(entries, 0, blanksUsed);
+  }
+  return total;
+}
+
+function computeProbabilities(words) {
+  const wordsByAlphagram = new Map();
+  const alphagramsByLength = {};
+  const scores = new Map();
+
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    const alphagram = [...word].sort().join('');
+    if (!wordsByAlphagram.has(alphagram)) {
+      wordsByAlphagram.set(alphagram, []);
+      (alphagramsByLength[word.length] = alphagramsByLength[word.length] || []).push(alphagram);
+      scores.set(alphagram, getProbabilityScore(alphagram));
+    }
+    wordsByAlphagram.get(alphagram).push(word);
   }
 
-  dict = nextDict;
-  wordMetadata = nextMetadata;
+  const probCache = {}, probRankMap = {};
+  for (const length in alphagramsByLength) {
+    const alphagrams = alphagramsByLength[length];
+    alphagrams.sort((a, b) => {
+      const scoreA = scores.get(a);
+      const scoreB = scores.get(b);
+      if (scoreA !== scoreB) return scoreA > scoreB ? -1 : 1;
+      return a < b ? -1 : a > b ? 1 : 0;
+    });
+    probCache[length] = alphagrams;
+    let rank = 1;
+    for (let i = 0; i < alphagrams.length; i++) {
+      const alphagram = alphagrams[i];
+      const anaWords = wordsByAlphagram.get(alphagram).sort();
+      for (let j = 0; j < anaWords.length; j++) {
+        probRankMap[anaWords[j]] = rank++;
+      }
+    }
+  }
+  return { probCache, probRankMap };
+}
+
+self.onmessage = async (e) => {
+  const msg = e.data;
+  if (!msg) return;
+
+  if (msg.type === 'load') {
+    try {
+      self.postMessage({ type: 'progress', pct: 0, text: 'กำลังเชื่อมต่อเพื่อดาวน์โหลด CSW24.txt…' });
+      const resp = await fetch(msg.url);
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+
+      const headerTotal = parseInt(resp.headers.get('content-length') || '0', 10);
+      const total = headerTotal > 0 ? headerTotal : 10299304;
+
+      const reader = resp.body.getReader();
+      const chunks = [];
+      let loaded = 0;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        loaded += value.length;
+        const pct = Math.min(88, Math.round((loaded / total) * 88));
+        const loadedMB = (loaded / (1024 * 1024)).toFixed(1);
+        const totalMB = (total / (1024 * 1024)).toFixed(1);
+        self.postMessage({ type: 'progress', pct, text: 'กำลังดาวน์โหลด… ' + loadedMB + ' / ' + totalMB + ' MB' });
+      }
+
+      self.postMessage({ type: 'progress', pct: 90, text: 'กำลังแปลงข้อมูลคำศัพท์ใน Web Worker…' });
+      const blob = new Blob(chunks);
+      const text = await blob.text();
+
+      const { words, wordsByL } = parseDictText(text);
+
+      await saveToWorkerDB('csw24', { text, words, wordsByL, timestamp: Date.now() });
+
+      self.postMessage({ type: 'ready', text, words, wordsByL, source: 'network' });
+
+      self.postMessage({ type: 'progress_background', text: 'กำลังคำนวณ Probability ในพื้นหลัง…' });
+      const { probCache, probRankMap } = computeProbabilities(words);
+      await saveToWorkerDB('csw24_prob', { probCache, probRankMap });
+      self.postMessage({ type: 'prob_ready', probCache, probRankMap });
+      self.close();
+
+    } catch (err) {
+      self.postMessage({ type: 'error', reason: err.message });
+    }
+  } else if (msg.type === 'save_file') {
+    try {
+      self.postMessage({ type: 'progress', pct: 50, text: 'กำลังประมวลผลคำศัพท์ใน Web Worker…' });
+      const text = msg.text;
+      const { words, wordsByL } = parseDictText(text);
+      await saveToWorkerDB('csw24', { text, words, wordsByL, timestamp: Date.now() });
+      self.postMessage({ type: 'ready', text, words, wordsByL, source: 'file' });
+
+      const { probCache, probRankMap } = computeProbabilities(words);
+      await saveToWorkerDB('csw24_prob', { probCache, probRankMap });
+      self.postMessage({ type: 'prob_ready', probCache, probRankMap });
+      self.close();
+    } catch (err) {
+      self.postMessage({ type: 'error', reason: err.message });
+    }
+  } else if (msg.type === 'compute_prob_only') {
+    try {
+      const { probCache, probRankMap } = computeProbabilities(msg.words);
+      await saveToWorkerDB('csw24_prob', { probCache, probRankMap });
+      self.postMessage({ type: 'prob_ready', probCache, probRankMap });
+      self.close();
+    } catch (err) {
+      // Non-fatal
+    }
+  }
+};
+`;
+
+function openIndexedDB() {
+  return new Promise((resolve) => {
+    if (typeof indexedDB === 'undefined') return resolve(null);
+    try {
+      const req = indexedDB.open(DICT_DB_NAME, DICT_DB_VERSION);
+      req.onupgradeneeded = (e) => {
+        const db = e.target.result;
+        if (!db.objectStoreNames.contains(DICT_STORE_NAME)) {
+          db.createObjectStore(DICT_STORE_NAME);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch (e) {
+      resolve(null);
+    }
+  });
+}
+
+function getDictionaryFromDB(key) {
+  return new Promise((resolve) => {
+    openIndexedDB().then((db) => {
+      if (!db) return resolve(null);
+      try {
+        const tx = db.transaction(DICT_STORE_NAME, 'readonly');
+        const req = tx.objectStore(DICT_STORE_NAME).get(key);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      } catch (e) {
+        resolve(null);
+      }
+    });
+  });
+}
+
+function saveDictionaryToDB(key, val) {
+  return new Promise((resolve) => {
+    openIndexedDB().then((db) => {
+      if (!db) return resolve(false);
+      try {
+        const tx = db.transaction(DICT_STORE_NAME, 'readwrite');
+        tx.objectStore(DICT_STORE_NAME).put(val, key);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      } catch (e) {
+        resolve(false);
+      }
+    });
+  });
+}
+
+function createInlineWorker() {
+  const blob = new Blob([DICT_WORKER_CODE], { type: 'application/javascript' });
+  const workerUrl = URL.createObjectURL(blob);
+  const worker = new Worker(workerUrl);
+  URL.revokeObjectURL(workerUrl);
+  return worker;
+}
+
+function applyDictionaryData(payload) {
+  const text = payload.text || '';
+  const words = payload.words || [];
+  const wByL = payload.wordsByL || {};
+
+  rawDictText = text;
+  dict = words;
+  wordsByL = wByL;
+  if (!wByL || Object.keys(wByL).length === 0) {
+    wordsByL = {};
+    dict.forEach(w => { (wordsByL[w.length] = wordsByL[w.length] || []).push(w); });
+  }
+  dictSet = new Set(dict);
+
+  if (payload.probRankMap && Object.keys(payload.probRankMap).length > 0) {
+    probRankMap = payload.probRankMap;
+  }
+  if (payload.probCache && Object.keys(payload.probCache).length > 0) {
+    probCache = payload.probCache;
+  }
+
+  if (wordMetadata && typeof wordMetadata.clear === 'function') wordMetadata.clear();
   lexiconMetadataCache = new Map();
   anagramCache = new Map();
   wordExtensionCache = new Map();
-  dictSet = new Set(dict);
-  wordsByL = {};
-  dict.forEach(w => { (wordsByL[w.length]=wordsByL[w.length]||[]).push(w); });
-
-  setLoadingProgress(96, 'กำลังสร้าง Probability Cache…');
-  initProbabilityCache();
 
   setLoadingProgress(100, 'พร้อมใช้งาน!');
-  document.getElementById('wCnt').innerText = dict.length.toLocaleString() + " words";
+  const wCntEl = document.getElementById('wCnt');
+  if (wCntEl) wCntEl.innerText = dict.length.toLocaleString() + ' words';
   document.body.classList.add('is-ready');
 
   const ls = document.getElementById('loadingScreen');
@@ -271,8 +615,141 @@ async function processDictText(text) {
     ls.style.transition = 'opacity 0.25s ease';
     setTimeout(() => { ls.style.display = 'none'; }, 260);
   }
-  renderSaved();
+
+  if (typeof renderSaved === 'function') renderSaved();
   if (typeof tryInitCppEngine === 'function') tryInitCppEngine();
+}
+
+function spawnWorkerForProbOnly(words) {
+  try {
+    const worker = createInlineWorker();
+    worker.onmessage = (e) => {
+      const msg = e.data;
+      if (msg && msg.type === 'prob_ready') {
+        if (msg.probRankMap) probRankMap = msg.probRankMap;
+        if (msg.probCache) probCache = msg.probCache;
+      }
+    };
+    worker.postMessage({ type: 'compute_prob_only', words });
+  } catch (e) {
+    // Non-fatal fallback
+  }
+}
+
+function startWorkerLoader() {
+  try {
+    dictWorker = createInlineWorker();
+  } catch (e) {
+    console.warn('Failed to create Inline Worker, falling back to main thread:', e);
+    startMainThreadFallback();
+    return;
+  }
+
+  dictWorker.onmessage = (e) => {
+    const msg = e.data;
+    if (!msg) return;
+
+    if (msg.type === 'progress') {
+      setLoadingProgress(msg.pct, msg.text);
+    } else if (msg.type === 'ready') {
+      applyDictionaryData({
+        text: msg.text,
+        words: msg.words,
+        wordsByL: msg.wordsByL,
+        source: msg.source || 'worker'
+      });
+    } else if (msg.type === 'prob_ready') {
+      if (msg.probRankMap) probRankMap = msg.probRankMap;
+      if (msg.probCache) probCache = msg.probCache;
+    } else if (msg.type === 'error') {
+      console.warn('Worker error:', msg.reason);
+      showDictFallback(
+        window.location.protocol === 'file:'
+          ? 'เปิดผ่าน file:// ไม่สามารถโหลดอัตโนมัติได้'
+          : 'โหลด CSW24.txt ไม่สำเร็จ: ' + (msg.reason || 'Network error')
+      );
+    }
+  };
+
+  dictWorker.onerror = (e) => {
+    console.warn('Worker runtime error:', e.message);
+    startMainThreadFallback();
+  };
+
+  dictWorker.postMessage({ type: 'load', url: DICTIONARY_URL });
+}
+
+async function startMainThreadFallback() {
+  try {
+    setLoadingProgress(0, "กำลังเชื่อมต่อเพื่อดาวน์โหลด CSW24.txt…");
+    const resp = await fetch(DICTIONARY_URL);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+
+    const headerTotal = parseInt(resp.headers.get('content-length') || '0', 10);
+    const total = headerTotal > 0 ? headerTotal : 10299304;
+
+    const reader = resp.body.getReader();
+    const chunks = [];
+    let loaded = 0;
+
+    while (true) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      loaded += value.length;
+      const pct = Math.min(88, Math.round((loaded / total) * 88));
+      const loadedMB = (loaded / (1024 * 1024)).toFixed(1);
+      const totalMB = (total / (1024 * 1024)).toFixed(1);
+      setLoadingProgress(pct, `กำลังดาวน์โหลด… ${loadedMB} / ${totalMB} MB`);
+    }
+
+    setLoadingProgress(89, "กำลังเตรียมข้อมูล…");
+    const blob = new Blob(chunks);
+    const text = await blob.text();
+    await processDictTextFallback(text);
+
+  } catch(e) {
+    console.warn(`fetch('${DICTIONARY_URL}') failed:`, e.message);
+    showDictFallback(
+      window.location.protocol === 'file:'
+        ? "เปิดผ่าน file:// ไม่สามารถโหลดอัตโนมัติได้"
+        : "โหลด CSW24.txt ไม่สำเร็จ"
+    );
+  }
+}
+
+async function processDictTextFallback(text) {
+  setLoadingProgress(90, 'กำลังแปลงข้อมูลคำศัพท์…');
+  const LF = String.fromCharCode(10);
+  const words = [];
+  const wordsByL = {};
+  let start = 0;
+  const len = text.length;
+  while (start < len) {
+    let end = text.indexOf(LF, start);
+    if (end === -1) end = len;
+    let line = text.slice(start, end).trim();
+    if (line.length > 0) {
+      const sp = line.indexOf(' ');
+      const w = (sp === -1 ? line : line.slice(0, sp)).toUpperCase();
+      if (w.length > 0) {
+        words.push(w);
+        const l = w.length;
+        if (!wordsByL[l]) wordsByL[l] = [];
+        wordsByL[l].push(w);
+      }
+    }
+    start = end + 1;
+  }
+
+  saveDictionaryToDB(DICT_CACHE_KEY, { text, words, wordsByL, timestamp: Date.now() });
+
+  applyDictionaryData({ text, words, wordsByL, source: 'fallback' });
+
+  setTimeout(() => {
+    initProbabilityCache();
+    saveDictionaryToDB(DICT_PROB_KEY, { probCache, probRankMap });
+  }, 100);
 }
 
 function showDictFallback(reason) {
@@ -323,57 +800,101 @@ async function loadDictFromFile(event) {
           </svg>
         </div>
         <div class="loading-info mono">
+          <div id="loadingBarTrack" class="loading-bar-track" aria-hidden="true">
+            <div id="loadingBarFill" class="loading-bar-fill" style="width: 25%;"></div>
+          </div>
           <span id="loadingStatus" class="loading-status">กำลังอ่านไฟล์…</span>
+          <span id="loadingPercent" class="loading-percent">25%</span>
         </div>
       </div>`;
   }
   try {
     setLoadingProgress(35, "กำลังอ่านไฟล์…");
     const text = await file.text();
-    setLoadingProgress(70, "กำลังประมวลผลคำศัพท์…");
-    await processDictText(text);
+    setLoadingProgress(60, "กำลังประมวลผลคำศัพท์ใน Web Worker…");
+
+    if (typeof Worker !== 'undefined' && typeof Blob !== 'undefined' && typeof URL !== 'undefined') {
+      const worker = createInlineWorker();
+      worker.onmessage = (e) => {
+        const msg = e.data;
+        if (!msg) return;
+        if (msg.type === 'progress') {
+          setLoadingProgress(msg.pct, msg.text);
+        } else if (msg.type === 'ready') {
+          applyDictionaryData({
+            text: msg.text,
+            words: msg.words,
+            wordsByL: msg.wordsByL,
+            source: 'file'
+          });
+        } else if (msg.type === 'prob_ready') {
+          if (msg.probRankMap) probRankMap = msg.probRankMap;
+          if (msg.probCache) probCache = msg.probCache;
+        } else if (msg.type === 'error') {
+          showDictFallback("ประมวลผลไฟล์ไม่สำเร็จ: " + msg.reason);
+        }
+      };
+      worker.postMessage({ type: 'save_file', text });
+    } else {
+      await processDictTextFallback(text);
+    }
   } catch(e) {
     showDictFallback("อ่านไฟล์ไม่ได้: " + e.message);
   }
 }
 
-window.onload = async () => {
+window.clearDictionaryCache = async function() {
+  if (typeof indexedDB === 'undefined') return false;
+  return new Promise((resolve) => {
+    const req = indexedDB.deleteDatabase(DICT_DB_NAME);
+    req.onsuccess = () => {
+      console.log('[Arctic] Dictionary cache cleared.');
+      resolve(true);
+    };
+    req.onerror = () => resolve(false);
+    req.onblocked = () => resolve(false);
+  });
+};
+
+async function initDictionarySystem() {
+  const tStart = performance.now();
   try {
-    setLoadingProgress(0, "กำลังเชื่อมต่อเพื่อโหลด CSW24.txt…");
-    const resp = await fetch(DICTIONARY_URL);
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const cached = await getDictionaryFromDB(DICT_CACHE_KEY);
+    if (cached && cached.words && cached.words.length > 0 && cached.text) {
+      const dbElapsed = (performance.now() - tStart).toFixed(1);
+      console.log(`[Arctic] Loaded dictionary from IndexedDB in ${dbElapsed}ms (${cached.words.length} words)`);
+      setLoadingProgress(100, 'โหลดข้อมูลจากแคชในเครื่อง…');
+      applyDictionaryData({
+        text: cached.text,
+        words: cached.words,
+        wordsByL: cached.wordsByL,
+        source: 'indexeddb'
+      });
 
-    const headerTotal = parseInt(resp.headers.get('content-length') || '0', 10);
-    const total = headerTotal > 0 ? headerTotal : 10299304;
-
-    const reader = resp.body.getReader();
-    const chunks = [];
-    let loaded = 0;
-
-    while (true) {
-      const {done, value} = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      loaded += value.length;
-      const pct = Math.min(88, Math.round((loaded / total) * 88));
-      const loadedMB = (loaded / (1024 * 1024)).toFixed(1);
-      const totalMB = (total / (1024 * 1024)).toFixed(1);
-      setLoadingProgress(pct, `กำลังดาวน์โหลด… ${loadedMB} / ${totalMB} MB`);
+      getDictionaryFromDB(DICT_PROB_KEY).then((probData) => {
+        if (probData && probData.probRankMap && Object.keys(probData.probRankMap).length > 0) {
+          probRankMap = probData.probRankMap;
+          if (probData.probCache) probCache = probData.probCache;
+          console.log('[Arctic] Probability cache loaded from IndexedDB');
+        } else {
+          spawnWorkerForProbOnly(cached.words);
+        }
+      });
+      return;
     }
-
-    setLoadingProgress(89, "กำลังเตรียมข้อมูล…");
-    const blob = new Blob(chunks);
-    const text = await blob.text();
-    await processDictText(text);
-
-  } catch(e) {
-    console.warn(`fetch('${DICTIONARY_URL}') failed:`, e.message);
-    showDictFallback(
-      window.location.protocol === 'file:'
-        ? "เปิดผ่าน file:// ไม่สามารถโหลดอัตโนมัติได้"
-        : "โหลด CSW24.txt ไม่สำเร็จ"
-    );
+  } catch (err) {
+    console.warn('[Arctic] IndexedDB cache read failed:', err);
   }
+
+  if (typeof Worker !== 'undefined' && typeof Blob !== 'undefined' && typeof URL !== 'undefined') {
+    startWorkerLoader();
+  } else {
+    startMainThreadFallback();
+  }
+}
+
+window.onload = async () => {
+  await initDictionarySystem();
 };
 
 // ─── COMMON UI ────────────────────────────────────────────────────────
@@ -769,3 +1290,22 @@ function toggleSave(w){
 function clearSaved(){
   if(confirm("Purge all stored words?")){saved=[];localStorage.setItem('zyz_sv','[]');renderSaved();}
 }
+
+window.handleAndroidBack = function() {
+  const modal = document.getElementById('zyzStorageModalOverlay');
+  if (modal && modal.classList.contains('open')) {
+    if (typeof closeStorageModal === 'function') closeStorageModal();
+    return true;
+  }
+  const qEngine = document.getElementById('qEnginePane');
+  if (qEngine && qEngine.style.display !== 'none') {
+    if (typeof quitQuiz === 'function') quitQuiz();
+    return true;
+  }
+  const jOverlay = document.getElementById('judgeOverlay');
+  if (jOverlay && jOverlay.style.display !== 'none') {
+    if (typeof closeJudge === 'function') closeJudge();
+    return true;
+  }
+  return false;
+};

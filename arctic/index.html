@@ -109,6 +109,25 @@
       line-height: 1.5;
       letter-spacing: .2px;
     }
+    .loading-bar-track {
+      width: 100%;
+      height: 4px;
+      background: var(--surface2, #22262B);
+      border-radius: 2px;
+      overflow: hidden;
+      margin-bottom: 4px;
+      display: none;
+    }
+    .loading-bar-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent, #90E0F7);
+      transition: width 0.15s ease;
+    }
+    .loading-percent {
+      font-size: 11px;
+      color: var(--text2, #AAB0B7);
+    }
 
     header { position:sticky; top:0; z-index:100; background:rgba(0,0,0,.85); backdrop-filter:blur(20px); border-bottom:1px solid var(--border); padding:16px; display:flex; justify-content:flex-end; }
     nav.bottom-nav { position:fixed; bottom:0; left:0; right:0; height:68px; background:var(--surface); border-top:1px solid var(--border); display:flex; z-index:1000; padding-bottom:env(safe-area-inset-bottom); }
@@ -194,7 +213,11 @@
         </svg>
       </div>
       <div class="loading-info mono">
+        <div id="loadingBarTrack" class="loading-bar-track" aria-hidden="true">
+          <div id="loadingBarFill" class="loading-bar-fill"></div>
+        </div>
         <span id="loadingStatus" class="loading-status">กำลังโหลดพจนานุกรม…</span>
+        <span id="loadingPercent" class="loading-percent"></span>
       </div>
     </div>
   </div>

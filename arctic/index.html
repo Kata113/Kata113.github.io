@@ -198,7 +198,7 @@
     .calc-op  { color:var(--orange); border-color:rgba(255,149,0,.35); }
     .calc-eq  { background:var(--accent); color:var(--accent-ink, #0c1c26); border:none; }
   </style>
-  <link rel="stylesheet" href="styles.css?v=21">
+  <link rel="stylesheet" href="styles.css?v=22">
 </head>
 <body>
 
@@ -245,11 +245,28 @@
         <p class="eyebrow">Word search</p>
       </div>
       <div class="capsule-wrapper mono" role="group" aria-label="Search mode">
-        <button type="button" class="capsule-btn active" id="sm-subanagram" aria-pressed="true" onclick="setSearchMode('subanagram')">Subanagram</button>
-        <button type="button" class="capsule-btn" id="sm-anagram" aria-pressed="false" onclick="setSearchMode('anagram')">Anagram</button>
+        <button type="button" class="capsule-btn" id="sm-subanagram" aria-pressed="false" onclick="setSearchMode('subanagram')">Subanagram</button>
+        <button type="button" class="capsule-btn active" id="sm-anagram" aria-pressed="true" onclick="setSearchMode('anagram')">Anagram</button>
         <button type="button" class="capsule-btn" id="sm-pattern" aria-pressed="false" onclick="setSearchMode('pattern')">Pattern</button>
       </div>
-      <label class="field-label" for="sInp">Rack or pattern</label>
+      <div class="search-field-header">
+        <label class="field-label" for="sInp">Rack or pattern</label>
+        <div class="search-sort-controls">
+          <div class="sort-dropdown" id="sortDropdown">
+            <button type="button" class="sort-btn mono" id="sSortBtn" aria-haspopup="true" aria-expanded="false" aria-controls="sSortMenu" onclick="toggleSortMenu(event)">
+              <span>Sort</span>
+              <span class="sort-current" id="sSortLabel">Alphabet</span>
+            </button>
+            <div class="sort-menu" id="sSortMenu" role="menu" aria-hidden="true">
+              <button type="button" class="sort-option mono" role="menuitemradio" data-sort="wild" aria-checked="false" onclick="setSearchSort('wild')">Wild</button>
+              <button type="button" class="sort-option mono" role="menuitemradio" data-sort="prob" aria-checked="false" onclick="setSearchSort('prob')">Prob</button>
+              <button type="button" class="sort-option mono active" role="menuitemradio" data-sort="alphabet" aria-checked="true" onclick="setSearchSort('alphabet')">Alphabet</button>
+              <button type="button" class="sort-option mono" role="menuitemradio" data-sort="length" aria-checked="false" onclick="setSearchSort('length')">Length</button>
+            </div>
+          </div>
+          <button type="button" class="sort-dir-btn mono" id="sSortDirBtn" aria-label="Sort direction: Ascending" title="Ascending (Low to High)" onclick="toggleSortDirection()">↑</button>
+        </div>
+      </div>
       <div class="search-box">
         <input class="mono" id="sInp" type="text" autocomplete="off" aria-describedby="searchHint" placeholder="Enter letters (use . for blanks)…" onkeydown="if(event.key==='Enter')search()">
         <button type="button" class="search-btn" id="sBtn" aria-label="Search words" title="Search words" onclick="search()">→</button>
@@ -772,8 +789,8 @@
   <div class="toast" id="tst" role="status" aria-live="polite" aria-atomic="true"></div>
   <input type="file" id="fInp" style="display:none" accept=".zzq,.txt,text/plain,application/xml,text/xml,*/*" onchange="loadZzq(event)">
 
-  <script src="core.js?v=17"></script>
-  <script src="search.js?v=8"></script>
+  <script src="core.js?v=18"></script>
+  <script src="search.js?v=9"></script>
   <script src="arctic_cpp_engine.js"></script>
   <script src="quiz_bridge.js?v=17"></script>
   <script src="judge.js?v=7"></script>

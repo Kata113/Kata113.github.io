@@ -1,10 +1,178 @@
 const SEARCH_OVERSCAN = 5;
+const SORT_LABELS = { wild: 'Wild', prob: 'Prob', alphabet: 'Alphabet', length: 'Length' };
+let searchSortBy = (() => {
+  const savedSort = localStorage.getItem('zyz_sort_by');
+  return savedSort && SORT_LABELS[savedSort] ? savedSort : 'alphabet';
+})();
+let searchSortDir = localStorage.getItem('zyz_sort_dir') === 'desc' ? 'desc' : 'asc';
 let searchJobId = 0;
 let lastSearchContext = null;
 let virtualStart = -1;
 let virtualEnd = -1;
 let virtualScrollFrame = 0;
 let virtualResizeObserver = null;
+
+function updateSortUI() {
+  const labelEl = document.getElementById('sSortLabel');
+  if (labelEl) labelEl.textContent = SORT_LABELS[searchSortBy] || 'Alphabet';
+
+  document.querySelectorAll('#sSortMenu .sort-option').forEach(btn => {
+    const active = btn.dataset.sort === searchSortBy;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-checked', active ? 'true' : 'false');
+  });
+
+  const dirBtn = document.getElementById('sSortDirBtn');
+  if (dirBtn) {
+    const isAsc = searchSortDir === 'asc';
+    dirBtn.textContent = isAsc ? '↑' : '↓';
+    dirBtn.setAttribute('aria-label', isAsc ? 'Sort direction: Ascending' : 'Sort direction: Descending');
+    dirBtn.title = isAsc ? 'Ascending (Low to High)' : 'Descending (High to Low)';
+  }
+}
+
+function closeSortMenu() {
+  const menu = document.getElementById('sSortMenu');
+  const btn = document.getElementById('sSortBtn');
+  if (menu) {
+    menu.classList.remove('open');
+    menu.setAttribute('aria-hidden', 'true');
+  }
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+
+function toggleSortMenu(event) {
+  if (event) event.stopPropagation();
+  const menu = document.getElementById('sSortMenu');
+  const btn = document.getElementById('sSortBtn');
+  if (!menu) return;
+  const isOpen = menu.classList.toggle('open');
+  menu.setAttribute('aria-hidden', isOpen ? 'false' : 'true');
+  if (btn) btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+}
+
+function setSearchSort(sortBy) {
+  if (!SORT_LABELS[sortBy]) return;
+  searchSortBy = sortBy;
+  localStorage.setItem('zyz_sort_by', sortBy);
+  closeSortMenu();
+  updateSortUI();
+  if (currentResultsList.length > 0 && lastSearchContext) {
+    currentResultsList = sortSearchResults(currentResultsList, lastSearchContext);
+    renderSearchResults(true);
+  }
+}
+
+function toggleSortDirection() {
+  searchSortDir = searchSortDir === 'asc' ? 'desc' : 'asc';
+  localStorage.setItem('zyz_sort_dir', searchSortDir);
+  updateSortUI();
+  if (currentResultsList.length > 0 && lastSearchContext) {
+    currentResultsList = sortSearchResults(currentResultsList, lastSearchContext);
+    renderSearchResults(true);
+  }
+}
+
+function buildPatternWildcardRegex(query) {
+  let pattern = '^';
+  for (let i = 0; i < query.length; i++) {
+    const ch = query[i];
+    if (ch === '.') pattern += '(.)';
+    else if (ch === '*') pattern += '(.*)';
+    else pattern += ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+  pattern += '$';
+  return new RegExp(pattern);
+}
+
+function getWildcardSortKey(word, context, patternRegex = null) {
+  if (!context || !context.query) return '';
+  const { query, mode, hasBlanks } = context;
+
+  if (mode === 'pattern') {
+    if (!query.includes('.') && !query.includes('*')) return '';
+    if (!query.includes('*')) {
+      let key = '';
+      for (let i = 0; i < word.length; i++) {
+        if (query[i] === '.') key += word[i];
+      }
+      return key;
+    }
+    if (patternRegex) {
+      const match = patternRegex.exec(word);
+      if (match) return match.slice(1).join('');
+    }
+    return '';
+  }
+
+  if (!hasBlanks) return '';
+  const blanks = getBlankPositions(word, query);
+  const letters = [];
+  for (let i = 0; i < word.length; i++) {
+    if (blanks[i]) letters.push(word[i]);
+  }
+  return letters.sort().join('');
+}
+
+function sortSearchResults(list, context) {
+  if (!Array.isArray(list) || list.length <= 1) return list;
+  const dir = searchSortDir === 'desc' ? -1 : 1;
+  const cmpAlpha = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+  if (searchSortBy === 'alphabet') {
+    return [...list].sort((a, b) => cmpAlpha(a, b) * dir);
+  }
+
+  if (searchSortBy === 'prob') {
+    return [...list].sort((a, b) => {
+      const ra = probRankMap[a] || 9999999;
+      const rb = probRankMap[b] || 9999999;
+      if (ra !== rb) return (ra - rb) * dir;
+      return cmpAlpha(a, b) * dir;
+    });
+  }
+
+  if (searchSortBy === 'length') {
+    return [...list].sort((a, b) => {
+      if (a.length !== b.length) return (a.length - b.length) * dir;
+      return cmpAlpha(a, b);
+    });
+  }
+
+  if (searchSortBy === 'wild') {
+    const patternRegex = context && context.mode === 'pattern' && context.query.includes('*')
+      ? buildPatternWildcardRegex(context.query)
+      : null;
+    const keyCache = new Map();
+    for (let i = 0; i < list.length; i++) {
+      const w = list[i];
+      keyCache.set(w, getWildcardSortKey(w, context, patternRegex));
+    }
+    return [...list].sort((a, b) => {
+      const ka = keyCache.get(a);
+      const kb = keyCache.get(b);
+      if (ka !== kb) return cmpAlpha(ka, kb) * dir;
+      return cmpAlpha(a, b) * dir;
+    });
+  }
+
+  return list;
+}
+
+document.addEventListener('click', (event) => {
+  const dropdown = document.getElementById('sortDropdown');
+  if (dropdown && !dropdown.contains(event.target)) {
+    closeSortMenu();
+  }
+});
+
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') closeSortMenu();
+});
+
+document.addEventListener('DOMContentLoaded', () => {
+  updateSortUI();
+});
 
 function setSearchMode(mode) {
   activeSearchMode = mode;
@@ -137,12 +305,12 @@ function runSearch(query, mode) {
     results = candidates.filter(word => fitsRack(word) && matchFilters(word, sFilters));
   }
 
-  currentResultsList = applyLimitFilters(results, sFilters);
   lastSearchContext = {
     query,
     mode,
     hasBlanks:query.includes('.')
   };
+  currentResultsList = sortSearchResults(applyLimitFilters(results, sFilters), lastSearchContext);
   renderSearchResults(true);
 }
 

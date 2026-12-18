@@ -59,7 +59,7 @@ let lexiconMetadataCache = new Map(), anagramCache = new Map(), wordExtensionCac
 let saved = JSON.parse(localStorage.getItem('zyz_sv') || '[]');
 let sFilters = [], qFilters = [], fId = 0;
 let currentResultsList = [], currentWordIndex = -1;
-let activeSearchMode = 'subanagram';
+let activeSearchMode = 'anagram';
 let modalReturnFocus = null;
 let toastTimer = null;
 

@@ -402,6 +402,129 @@ main {
   font-weight: 650;
 }
 
+.search-field-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 8px;
+}
+
+.search-field-header .field-label {
+  margin: 0;
+}
+
+.search-sort-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sort-dropdown {
+  position: relative;
+}
+
+.sort-btn,
+.sort-dir-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface2);
+  color: var(--text2);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color .16s ease, background .16s ease, color .16s ease, transform .12s ease;
+}
+
+.sort-dir-btn {
+  min-width: 34px;
+  padding: 5px 8px;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.sort-btn:hover,
+.sort-dir-btn:hover {
+  border-color: var(--border-strong);
+  background: var(--surface3);
+  color: var(--text);
+}
+
+.sort-btn:active,
+.sort-dir-btn:active {
+  transform: scale(.97);
+}
+
+.sort-btn:focus-visible,
+.sort-dir-btn:focus-visible,
+.sort-option:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.sort-current {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.sort-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  display: none;
+  flex-direction: column;
+  min-width: 140px;
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 14px 36px rgba(5, 6, 7, .42);
+}
+
+.sort-menu.open {
+  display: flex;
+}
+
+.sort-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text2);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background .14s ease, color .14s ease;
+}
+
+.sort-option:hover {
+  background: var(--surface2);
+  color: var(--text);
+}
+
+.sort-option.active {
+  background: var(--surface3);
+  color: var(--accent-strong);
+}
+
+.sort-option.active::after {
+  content: "✓";
+  font-size: 11px;
+  color: var(--accent);
+}
+
 .field-hint {
   margin: 10px 2px 0;
   color: var(--muted);

@@ -1,13 +1,13 @@
-const CACHE_NAME = 'arctic-v8';
+const CACHE_NAME = 'arctic-v9';
 
 // Phase 1 — pre-cached during install (small, fast).
 // Keeps SW install well under mobile timeout so PWA can be installed.
 const SHELL_ASSETS = [
   './',
   './index.html',
-  './styles.css?v=21',
-  './core.js?v=17',
-  './search.js?v=8',
+  './styles.css?v=22',
+  './core.js?v=18',
+  './search.js?v=9',
   './quiz_bridge.js?v=17',
   './judge.js?v=7',
   './clock.js?v=3',
